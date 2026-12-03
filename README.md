@@ -33,7 +33,10 @@ You can view the instrument display and waveforms in viewing mode. Select **Enab
 
 - **Instrument display** shows the oscilloscope screen. Turn on **Live display** to refresh it about every 1.5 seconds.
 - Select a channel with **CH1** through **CH4**, then use **Show selected channel** to toggle its visibility. To adjust scale or position, scroll over the knob, press `−` or `+`, or enter a value and select **Apply** or press Enter.
+- **Display → Persistence** sets how long traces stay on the instrument screen: Off, 16 ms to 10 s, or Infinite (`:DISPlay:PERSistence`, manual section 3-7-6). It needs **Enable control**.
+- **Display → brightness** sets the waveform (0–100 %), grid (1–100 %) and backlight (1–100 %) brightness. Enter a value and select **Apply** or press Enter.
 - **Run**, **Stop**, and **Single** control acquisition. You can change the trigger source, mode, and level, as well as the slope when using an edge trigger.
+- **Heat map** repeatedly reads the full waveform of the channels you tick (CH1–CH4) and accumulates each into a time-versus-voltage density image. Channels are drawn in their own colors on one shared voltage axis, so overlapping traces show how often each point is hit. All ticked channels must share the same time scale and memory depth. Select **Start**, then adjust **Every (ms)** (minimum 200), **Min/Max (V)** (default: range of the first capture), and the color **Scale**. **Clear** restarts, and **Save PNG** saves the image. It works in viewing mode, reads only about a few captures per second, and cannot catch every trigger. It refuses waveforms with more than 200,000 samples.
 - **Waveform samples → Capture CHn** plots samples from acquisition memory. **Download CSV** saves all samples. Time is measured from the first sample, and voltage or current values use the scale and units reported by the instrument.
 - If waveform data is unavailable, wait for acquisition to finish on the selected channel and select **Capture** again. Enable waveform headers on the instrument for waveform capture.
 

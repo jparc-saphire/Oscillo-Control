@@ -171,6 +171,10 @@ NUMERIC_ACTIONS = {
     "time-scale": (":TIMebase:SCALe", 1e-9, 100),
     "time-position": (":TIMebase:POSition", -1e6, 1e6),
     "trigger-level": (":TRIGger:LEVel", -1e6, 1e6),
+    # Manual 3-7-1 to 3-7-3, percent.
+    "intensity-waveform": (":DISPlay:INTensity:WAVEform", 0, 100),
+    "intensity-graticule": (":DISPlay:INTensity:GRATicule", 1, 100),
+    "intensity-backlight": (":DISPlay:INTensity:BACKLight", 1, 100),
 }
 
 CHOICE_ACTIONS = {
@@ -178,6 +182,31 @@ CHOICE_ACTIONS = {
     "trigger-slope": (":TRIGger:EDGe:SLOP", ("RISE", "FALL", "EITHER")),
     "trigger-mode": (":TRIGger:MODe", ("AUTO", "NORMAL")),
 }
+# Manual 3-7-6: persistence is OFF, INFinite, or one of 16 ms ... 10 s.
+PERSISTENCE_TIMES = (0.016, 0.03, 0.06, 0.12, 0.24, 0.5, 0.75) + tuple(
+    step / 2 for step in range(2, 21))
+
+
+def persistence_setting(value):
+    if isinstance(value, str) and value.strip().upper() in ("OFF", "INFINITE", "INF"):
+        return "INFINITE" if value.strip().upper() != "OFF" else "OFF"
+    seconds = float(requested_number(value, 0.016, 10))
+    nearest = min(PERSISTENCE_TIMES, key=lambda allowed: abs(allowed - seconds))
+    if abs(nearest - seconds) > 1e-9:
+        raise ValueError("Persistence must be OFF, INFINITE, or one of "
+                         + ", ".join(f"{t:g}" for t in PERSISTENCE_TIMES) + " s")
+    return f"{nearest:.3E}"
+
+
+def persistence_reading(text):
+    word = text.strip().upper()
+    if word == "OFF":
+        return "OFF"
+    if word.startswith("INF"):
+        return "INFINITE"
+    return read_number(word)
+
+
 ACQUISITION = {"run": ":RUN", "stop": ":STOP", "single": ":SINGle"}
 
 
@@ -211,6 +240,12 @@ class Oscilloscope:
             kind = query(":TRIGger:TYPe?").upper()
             return {
                 **identity, "channels": channels,
+                "persistence": persistence_reading(query(":DISPlay:PERSistence?")),
+                "intensity": {
+                    "waveform": read_number(query(":DISPlay:INTensity:WAVEform?")),
+                    "graticule": read_number(query(":DISPlay:INTensity:GRATicule?")),
+                    "backlight": read_number(query(":DISPlay:INTensity:BACKLight?")),
+                },
                 "time_scale": read_number(query(":TIMebase:SCALe?")),
                 "time_position": read_number(query(":TIMebase:POSition?")),
                 "trigger": {
@@ -256,6 +291,11 @@ class Oscilloscope:
         elif action == "channel-display":
             command = f":CHANnel{channel_number(channel)}:DISPlay"
             setting = choice(value, ("ON", "OFF"))
+        elif action == "display-persistence":
+            command, setting = ":DISPlay:PERSistence", persistence_setting(value)
+            with self.connection() as (session, _):
+                session.send(f"{command} {setting}")
+                return persistence_reading(session.query(command + "?"))
         elif action == "trigger-edge":
             command, setting = ":TRIGger:TYPe", "EDGE"
         elif action in ACQUISITION:

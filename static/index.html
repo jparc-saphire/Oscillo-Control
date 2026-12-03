@@ -23,6 +23,7 @@
         <div class="view-tabs" role="group" aria-label="Display view">
           <button id="screen-tab" aria-pressed="true" type="button">Instrument display</button>
           <button id="wave-tab" aria-pressed="false" type="button">Waveform samples</button>
+          <button id="heat-tab" aria-pressed="false" type="button">Heat map</button>
         </div>
         <span id="device-status" role="status">Disconnected</span>
       </div>
@@ -33,7 +34,12 @@
       </div>
       <div id="display-wave" class="wave" hidden>
         <canvas id="waveform" width="960" height="450" aria-label="Sample amplitude versus elapsed time"></canvas>
-        <p id="wave-info">Capture samples from the selected channel.</p>
+        <p id="wave-info">Capture samples from the selected channels.</p>
+      </div>
+
+      <div id="display-heat" class="wave" hidden>
+        <canvas id="heatmap" width="960" height="450" aria-label="Density of repeated waveform captures"></canvas>
+        <p id="heat-info">Start to accumulate repeated captures of the selected channels.</p>
       </div>
 
       <div class="display-footer">
@@ -45,6 +51,23 @@
         <div id="wave-tools" class="display-tools" hidden>
           <button type="button" id="capture" data-ready disabled>Capture CH1</button>
           <a id="csv" download="CH1-waveform.csv" aria-disabled="true">Download CSV</a>
+        </div>
+        <div id="heat-tools" class="display-tools" hidden>
+          <span class="heat-channels">
+            <label class="ch1"><input type="checkbox" id="heat-ch1" checked> CH1</label>
+            <label class="ch2"><input type="checkbox" id="heat-ch2"> CH2</label>
+            <label class="ch3"><input type="checkbox" id="heat-ch3"> CH3</label>
+            <label class="ch4"><input type="checkbox" id="heat-ch4"> CH4</label>
+          </span>
+          <button type="button" id="heat-start" data-ready disabled>Start</button>
+          <button type="button" id="heat-clear" data-ready disabled>Clear</button>
+          <label>Every (ms)<input type="text" inputmode="numeric" id="heat-period" value="500" size="5"></label>
+          <label>Min (V)<input type="text" inputmode="decimal" id="heat-low" placeholder="auto" size="7"></label>
+          <label>Max (V)<input type="text" inputmode="decimal" id="heat-high" placeholder="auto" size="7"></label>
+          <label>Scale
+            <select id="heat-scale"><option value="sqrt">Square root</option><option value="log">Logarithmic</option><option value="linear">Linear</option></select>
+          </label>
+          <button type="button" id="heat-save">Save PNG</button>
         </div>
       </div>
       <p id="notice" class="notice" role="status"></p>
@@ -107,6 +130,42 @@
           <button type="button" data-step="-1" data-ready disabled aria-label="Decrease horizontal position">−</button>
           <button type="button" data-step="1" data-ready disabled aria-label="Increase horizontal position">+</button>
           <button type="button" data-apply data-ready disabled aria-label="Apply horizontal position">Apply</button>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>Display</h2>
+        <div class="trigger">
+          <label>Persistence
+            <select id="persistence" data-ready disabled>
+              <option value="OFF">Off</option>
+              <option value="0.016">16 ms</option><option value="0.03">30 ms</option>
+              <option value="0.06">60 ms</option><option value="0.12">120 ms</option>
+              <option value="0.24">240 ms</option><option value="0.5">500 ms</option>
+              <option value="0.75">750 ms</option>
+              <option value="1">1 s</option><option value="1.5">1.5 s</option><option value="2">2 s</option>
+              <option value="2.5">2.5 s</option><option value="3">3 s</option><option value="3.5">3.5 s</option>
+              <option value="4">4 s</option><option value="4.5">4.5 s</option><option value="5">5 s</option>
+              <option value="5.5">5.5 s</option><option value="6">6 s</option><option value="6.5">6.5 s</option>
+              <option value="7">7 s</option><option value="7.5">7.5 s</option><option value="8">8 s</option>
+              <option value="8.5">8.5 s</option><option value="9">9 s</option><option value="9.5">9.5 s</option>
+              <option value="10">10 s</option>
+              <option value="INFINITE">Infinite</option>
+            </select>
+          </label>
+          <span></span>
+          <div class="trigger-level">
+            <label>Waveform (%)<input type="text" inputmode="decimal" id="intensity-waveform" data-ready disabled></label>
+            <button type="button" data-intensity="intensity-waveform" data-ready disabled aria-label="Apply waveform brightness">Apply</button>
+          </div>
+          <div class="trigger-level">
+            <label>Grid (%)<input type="text" inputmode="decimal" id="intensity-graticule" data-ready disabled></label>
+            <button type="button" data-intensity="intensity-graticule" data-ready disabled aria-label="Apply grid brightness">Apply</button>
+          </div>
+          <div class="trigger-level">
+            <label>Backlight (%)<input type="text" inputmode="decimal" id="intensity-backlight" data-ready disabled></label>
+            <button type="button" data-intensity="intensity-backlight" data-ready disabled aria-label="Apply backlight brightness">Apply</button>
+          </div>
         </div>
       </section>
 

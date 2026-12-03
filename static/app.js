@@ -99,6 +99,17 @@ function render() {
       field.value = numericText(settings[encoder.dataset.setting]);
     }
   }
+  if (document.activeElement !== get('persistence')) {
+    const persistence = instrument.persistence;
+    const select = get('persistence');
+    const matching = [...select.options].find(
+      option => option.value === String(persistence) || Number(option.value) === persistence);
+    select.value = matching ? matching.value : '';
+  }
+  for (const [key, level] of Object.entries(instrument.intensity)) {
+    const field = get(`intensity-${key}`);
+    if (document.activeElement !== field) field.value = numericText(level);
+  }
   const trigger = instrument.trigger;
   get('trigger-type').textContent = trigger.type;
   get('trigger-source').value = trigger.source;
@@ -189,7 +200,7 @@ async function operate(action, value, target = channel) {
       message(`${applied} Refresh to read the full settings: ${error.message}`, true);
       connection('Settings read failed', 'error');
     }
-    if (document.activeElement?.matches('[data-value], #trigger-level')) {
+    if (document.activeElement?.matches('[data-value], #trigger-level, [id^=intensity-]')) {
       document.activeElement.blur();
     }
   } catch (error) {
@@ -256,6 +267,10 @@ function setView(next) {
   view = next;
   get('display-screen').hidden = next !== 'screen';
   get('display-wave').hidden = next !== 'wave';
+  get('display-heat').hidden = next !== 'heat';
+  get('heat-tools').hidden = next !== 'heat';
+  get('heat-tab').setAttribute('aria-pressed', String(next === 'heat'));
+  if (next !== 'heat') stopHeat();
   get('screen-tools').hidden = next !== 'screen';
   get('wave-tools').hidden = next !== 'wave';
   get('screen-tab').setAttribute('aria-pressed', String(next === 'screen'));
@@ -366,6 +381,14 @@ for (const encoder of encoders) {
 for (const button of document.querySelectorAll('[data-acquire]')) {
   button.addEventListener('click', () => operate(button.dataset.acquire));
 }
+for (const button of document.querySelectorAll('[data-intensity]')) {
+  const name = button.dataset.intensity;
+  button.addEventListener('click', () => operate(name, get(name).value));
+  get(name).addEventListener('keydown', event => {
+    if (event.key === 'Enter') operate(name, event.target.value);
+  });
+}
+get('persistence').addEventListener('change', event => operate('display-persistence', event.target.value));
 for (const name of ['trigger-source', 'trigger-slope', 'trigger-mode']) {
   const input = get(name);
   input.addEventListener('change', () => operate(name, input.value));
@@ -389,6 +412,222 @@ window.addEventListener('pagehide', () => {
 });
 get('connect').addEventListener('click', connect);
 get('refresh').addEventListener('click', connect);
+
+// ---- Heat map: accumulate repeated full-resolution captures into 2-D histograms, one per channel.
+const HEAT_COLUMNS = 480;
+const HEAT_MAX_ROWS = 300;
+let heat = null;
+let heatRunning = false;
+let heatTimer = 0;
+
+function heatChannels() {
+  return [1, 2, 3, 4].filter(number => get(`heat-ch${number}`).checked);
+}
+
+function channelRgb(number) {
+  const text = getComputedStyle(document.documentElement).getPropertyValue(`--ch${number}`).trim();
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff';
+  context.fillStyle = text;
+  context.fillRect(0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+}
+
+function heatClear() {
+  heat = null;
+  const canvas = get('heatmap');
+  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  get('heat-info').textContent = 'Start to accumulate repeated captures of the selected channels.';
+}
+
+function heatLimit(id) {
+  const text = get(id).value.trim();
+  if (!text) return null;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
+// batch: {channel: data}. All channels of a step share one voltage range and one time base.
+function heatAdd(batch) {
+  const entries = Object.entries(batch);
+  if (!heat) {
+    const all = entries.flatMap(([, data]) => data.samples.map(count => count * data.scale));
+    let minimum = Infinity;
+    let maximum = -Infinity;
+    for (const value of all) { if (value < minimum) minimum = value; if (value > maximum) maximum = value; }
+    const margin = (maximum - minimum) * .1 || Math.max(Math.abs(minimum) * .05, 1e-6);
+    const low = heatLimit('heat-low') ?? minimum - margin;
+    const high = heatLimit('heat-high') ?? maximum + margin;
+    // One row per ADC step of the coarsest channel, so quantization leaves no empty stripes.
+    const step = Math.max(...entries.map(([, data]) => data.scale));
+    const rows = Math.max(20, Math.min(HEAT_MAX_ROWS, Math.round((high - low) / step)));
+    const first = entries[0][1];
+    heat = {
+      rows, low, high, unit: first.unit, count: first.samples.length, interval: first.interval,
+      channels: {},
+    };
+  }
+  for (const [number, data] of entries) {
+    if (data.samples.length !== heat.count || data.interval !== heat.interval) {
+      throw new Error(`CH${number} has a different time base; select the same memory depth and time scale for all channels`);
+    }
+    const layer = heat.channels[number] ||= {counts: new Float32Array(HEAT_COLUMNS * heat.rows), frames: 0, outside: 0};
+    const {samples, scale} = data;
+    for (let i = 0; i < samples.length; i++) {
+      const row = Math.floor((heat.high - samples[i] * scale) / (heat.high - heat.low) * heat.rows);
+      if (row < 0 || row >= heat.rows) { layer.outside++; continue; }
+      layer.counts[row * HEAT_COLUMNS + Math.floor(i * HEAT_COLUMNS / samples.length)]++;
+    }
+    layer.frames++;
+  }
+}
+
+function timeLabel(seconds) {
+  const units = [[1, 's'], [1e-3, 'ms'], [1e-6, 'µs'], [1e-9, 'ns']];
+  const [factor, unit] = units.find(([f]) => Math.abs(seconds) >= f) || units[3];
+  return `${Number((seconds / factor).toPrecision(3))} ${unit}`;
+}
+
+function heatDraw() {
+  if (!heat) return;
+  const canvas = get('heatmap');
+  const context = canvas.getContext('2d');
+  const left = 100;
+  const top = 28;
+  const width = canvas.width - left - 70;
+  const height = canvas.height - top - 53;
+  const mode = get('heat-scale').value;
+  const transform = {sqrt: Math.sqrt, log: value => Math.log1p(value), linear: value => value}[mode];
+  const numbers = Object.keys(heat.channels).map(Number).sort();
+  const pixels = HEAT_COLUMNS * heat.rows;
+  const light = new Float32Array(pixels * 3);
+  const peaks = {};
+  for (const number of numbers) {
+    const counts = heat.channels[number].counts;
+    let peak = 0;
+    for (let i = 0; i < pixels; i++) if (counts[i] > peak) peak = counts[i];
+    peaks[number] = peak;
+    const norm = transform(peak) || 1;
+    const rgb = channelRgb(number);
+    for (let i = 0; i < pixels; i++) {
+      if (!counts[i]) continue;
+      // Each channel is normalized to its own peak, then added in its own color.
+      const level = Math.min(1, transform(counts[i]) / norm);
+      const gain = .12 + .88 * level;
+      for (let k = 0; k < 3; k++) light[i * 3 + k] += rgb[k] * gain * level ** .6;
+    }
+  }
+  const image = new ImageData(HEAT_COLUMNS, heat.rows);
+  for (let i = 0; i < pixels; i++) {
+    image.data[i * 4] = Math.min(255, light[i * 3]);
+    image.data[i * 4 + 1] = Math.min(255, light[i * 3 + 1]);
+    image.data[i * 4 + 2] = Math.min(255, light[i * 3 + 2]);
+    image.data[i * 4 + 3] = 255;
+  }
+  const buffer = document.createElement('canvas');
+  buffer.width = HEAT_COLUMNS;
+  buffer.height = heat.rows;
+  buffer.getContext('2d').putImageData(image, 0, 0);
+
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(buffer, left, top, width, height);
+  context.strokeStyle = '#303a4c';
+  context.fillStyle = '#a2afc2';
+  context.font = '15px ui-monospace, monospace';
+  const duration = Math.max(heat.interval, (heat.count - 1) * heat.interval);
+  for (let i = 0; i <= 5; i++) {
+    const x = left + width * i / 5;
+    const y = top + height * i / 5;
+    context.beginPath();
+    context.moveTo(x, top + height);
+    context.lineTo(x, top + height + 5);
+    context.moveTo(left - 5, y);
+    context.lineTo(left, y);
+    context.stroke();
+    context.fillText(`${(heat.high - (heat.high - heat.low) * i / 5).toPrecision(3)} ${heat.unit}`, 6, y + 5);
+    context.fillText(timeLabel(duration * i / 5), i === 5 ? x - 45 : x - 20, top + height + 21);
+  }
+  context.strokeRect(left, top, width, height);
+  context.fillText('Time from first sample', left, canvas.height - 7);
+  // One color bar per channel (dark to the channel color); the label is its peak count.
+  numbers.forEach((number, index) => {
+    const barX = left + width + 10 + index * 14;
+    const rgb = channelRgb(number);
+    for (let y = 0; y < height; y++) {
+      const level = 1 - y / height;
+      const gain = .12 + .88 * level;
+      const [r, g, b] = rgb.map(value => Math.min(255, value * gain * level ** .6));
+      context.fillStyle = `rgb(${r},${g},${b})`;
+      context.fillRect(barX, top + y, 10, 1);
+    }
+  });
+  const parts = numbers.map(number => {
+    const layer = heat.channels[number];
+    const outside = layer.outside ? ` (${layer.outside.toLocaleString()} outside)` : '';
+    return `CH${number} ${layer.frames.toLocaleString()}${outside}, peak ${peaks[number]}`;
+  });
+  get('heat-info').textContent =
+    `Captures: ${parts.join(' · ')} · ${heat.count.toLocaleString()} samples each`;
+}
+
+async function heatStep() {
+  heatTimer = 0;
+  if (!heatRunning) return;
+  const requestGeneration = generation;
+  const selected = heatChannels();
+  try {
+    const batch = {};
+    for (const number of selected) {
+      if (!heatRunning) break;
+      batch[number] = await (await request(endpoint(`samples?channel=${number}`))).json();
+    }
+    if (heatRunning && requestGeneration === generation && Object.keys(batch).length) {
+      heatAdd(batch);
+      heatDraw();
+      message('');
+    }
+  } catch (error) {
+    message(error.message, true);
+  }
+  if (heatRunning) {
+    const period = Math.max(200, Number(get('heat-period').value) || 500);
+    heatTimer = setTimeout(heatStep, period);
+  }
+}
+
+function stopHeat() {
+  heatRunning = false;
+  clearTimeout(heatTimer);
+  heatTimer = 0;
+  get('heat-start').textContent = 'Start';
+}
+
+get('heat-start').addEventListener('click', () => {
+  if (heatRunning) { stopHeat(); return; }
+  if (!heatChannels().length) { message('Select at least one channel for the heat map', true); return; }
+  heatRunning = true;
+  get('heat-start').textContent = 'Stop';
+  heatStep();
+});
+get('heat-clear').addEventListener('click', heatClear);
+get('heat-scale').addEventListener('change', heatDraw);
+for (const id of ['heat-low', 'heat-high']) get(id).addEventListener('change', heatClear);
+for (const number of [1, 2, 3, 4]) get(`heat-ch${number}`).addEventListener('change', heatClear);
+get('heat-tab').addEventListener('click', () => setView('heat'));
+get('heat-save').addEventListener('click', () => {
+  if (!heat) return;
+  get('heatmap').toBlob(blob => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'heatmap.png';
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+});
+
 get('screen-tab').addEventListener('click', () => setView('screen'));
 get('wave-tab').addEventListener('click', () => setView('wave'));
 get('capture').addEventListener('click', capture);

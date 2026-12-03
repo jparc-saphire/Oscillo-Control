@@ -24,6 +24,9 @@ ASSETS = {
 MAX_CONTROL_SESSIONS = 128
 
 
+MAX_HEATMAP_SAMPLES = 200_000
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "OscilloControl"
 
@@ -82,6 +85,13 @@ class Handler(BaseHTTPRequestHandler):
                 result = scope.state()
             elif service == "screen":
                 result = scope.screenshot()
+            elif service == "samples":
+                channel = channel_number(int(args.get("channel", ["1"])[0]))
+                result = scope.waveform(channel)
+                if len(result.samples) > MAX_HEATMAP_SAMPLES:
+                    raise ProtocolError(
+                        f"CH{channel} has {len(result.samples)} samples; the heat map accepts "
+                        f"at most {MAX_HEATMAP_SAMPLES}. Reduce the memory depth on the instrument.")
             elif service in ("waveform", "waveform.csv"):
                 channel = channel_number(int(args.get("channel", ["1"])[0]))
                 result = scope.waveform(channel)
@@ -103,6 +113,9 @@ class Handler(BaseHTTPRequestHandler):
             elif service == "waveform.csv":
                 self.csv_download(result, channel)
             else:
+                if service == "samples":
+                    result = {"interval": result.interval, "scale": result.scale,
+                              "unit": result.unit, "samples": result.samples.tolist()}
                 self.reply_json(200, result.preview() if service == "waveform" else result)
         except (BrokenPipeError, ConnectionResetError):
             pass
